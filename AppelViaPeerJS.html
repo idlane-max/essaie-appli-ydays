@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>PeerJS - Version Simple</title>
+    <!-- 1. Import de la librairie PeerJS -->
+    <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+    <style>
+        body { font-family: sans-serif; padding: 20px; }
+        .box { border: 1px solid #ccc; padding: 10px; margin-bottom: 10px; }
+        button { padding: 10px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <h2>1. Mon Informations</h2>
+    <div class="box">
+        Mon ID: <b id="my-id">...en attente...</b>
+    </div>
+
+    <h2>2. Appeler quelqu'un</h2>
+    <div class="box">
+        <input type="text" id="remote-id" placeholder="Coller l'ID de l'ami ici">
+        <button onclick="startCall()">📞 Appeler</button>
+    </div>
+
+    <h2>3. Appel entrant</h2>
+    <div class="box" id="incoming-section" style="display:none; background-color: #e0f7fa;">
+        <p>Quelqu'un vous appelle !</p>
+        <button onclick="answerCall()">✅ Répondre</button>
+    </div>
+
+    <h2>4. Statut & Audio</h2>
+    <div class="box">
+        Statut: <span id="status" style="color:blue;">En attente...</span>
+        <br><br>
+        <button onclick="endCall()" style="background-color: #ffcccc;">❌ Raccrocher</button>
+        
+        <!-- C'est ici que le son de l'autre personne sortira -->
+        <audio id="remote-audio" controls autoplay style="margin-top:10px;"></audio>
+    </div>
+
+    <script>
+        // --- VARIABLES GLOBALES ---
+        var peer = new Peer(); // Crée l'identité Peer
+        var currentCall;       // Stocke l'objet de l'appel en cours
+        var localStream;       // Stocke notre propre son (micro)
+
+        // Éléments HTML
+        var myIdElement = document.getElementById('my-id');
+        var statusElement = document.getElementById('status');
+        var remoteAudioElement = document.getElementById('remote-audio');
+        var incomingSection = document.getElementById('incoming-section');
+        var savedIncomingCall; // Pour stocker l'appel entrant temporairement avant de répondre
+
+        // --- 1. INITIALISATION ---
+        // Se déclenche quand PeerServer nous donne notre ID
+        peer.on('open', function(id) {
+            myIdElement.innerText = id;
+            statusElement.innerText = "Connecté au serveur PeerJS. Prêt.";
+        });
+
+        peer.on('error', function(err) {
+            statusElement.innerText = "Erreur: " + err.type;
+        });
+
+        // --- 2. RECEVOIR UN APPEL ---
+        // Se déclenche quand quelqu'un nous appelle
+        peer.on('call', function(call) {
+            // On sauvegarde l'appel pour pouvoir y répondre quand on clique sur le bouton
+            savedIncomingCall = call;
+            
+            // On affiche le bouton "Répondre"
+            incomingSection.style.display = "block";
+            statusElement.innerText = "Appel entrant...";
+        });
+
+        // --- 3. FONCTION POUR APPELER (Initiateur) ---
+        function startCall() {
+            var remoteId = document.getElementById('remote-id').value;
+            statusElement.innerText = "Demande d'accès au micro...";
+
+            // A. On demande d'abord l'accès au micro
+            navigator.mediaDevices.getUserMedia({ video: false, audio: true })
+                .then(function(stream) {
+                    localStream = stream; // On garde notre stream pour pouvoir le couper plus tard
+                    statusElement.innerText = "Appel lancé vers " + remoteId;
+
+                    // B. On lance l'appel vers l'autre ID en envoyant notre stream
+                    var call = peer.call(remoteId, stream);
+                    
+                    // C. On attend que l'autre réponde et nous envoie SON stream
+                    call.on('stream', function(remoteStream) {
+                        playRemoteAudio(remoteStream);
+                    });
+
+                    currentCall = call;
+                })
+                .catch(function(err) {
+                    statusElement.innerText = "Erreur micro: " + err;
+                });
+        }
+
+        // --- 4. FONCTION POUR RÉPONDRE (Récepteur) ---
+        function answerCall() {
+            if (!savedIncomingCall) return;
+
+            statusElement.innerText = "Connexion au micro pour répondre...";
+            
+            // A. On demande l'accès au micro
+            navigator.mediaDevices.getUserMedia({ video: false, audio: true })
+                .then(function(stream) {
+                    localStream = stream;
+                    
+                    // B. On répond à l'appel en envoyant notre stream
+                    savedIncomingCall.answer(stream);
+                    
+                    // C. On écoute le stream de l'appelant
+                    savedIncomingCall.on('stream', function(remoteStream) {
+                        playRemoteAudio(remoteStream);
+                    });
+
+                    currentCall = savedIncomingCall;
+                    
+                    // Cacher le bouton répondre
+                    incomingSection.style.display = "none";
+                    statusElement.innerText = "En communication !";
+                })
+                .catch(function(err) {
+                    console.log(err);
+                    statusElement.innerText = "Impossible d'accéder au micro.";
+                });
+        }
+
+        // --- 5. UTILITAIRES ---
+        
+        // Jouer le son reçu dans la balise <audio>
+        function playRemoteAudio(stream) {
+            remoteAudioElement.srcObject = stream;
+            remoteAudioElement.play();
+            statusElement.innerText = "Connecté ! Audio en cours.";
+        }
+
+        // Raccrocher
+        function endCall() {
+            // Fermer la connexion Peer
+            if (currentCall) {
+                currentCall.close();
+            }
+            // Arrêter le micro (sinon le point rouge reste sur l'onglet)
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+            }
+            statusElement.innerText = "Appel terminé.";
+            incomingSection.style.display = "none";
+        }
+    </script>
+</body>
+</html>
