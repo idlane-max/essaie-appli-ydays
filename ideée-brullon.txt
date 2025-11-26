@@ -1,0 +1,146 @@
+Schéma de Données Firestore (NoSQL)
+users (Collection)
+
+uid (ID du document)
+
+username: string
+
+peerId: string (L'ID généré par PeerJS à chaque connexion)
+
+isOnline: boolean
+
+lastSeen: timestamp
+
+chats (Collection)
+
+chatId (ID composé: userA_userB trié alphabétiquement)
+
+participants: array [uid1, uid2]
+
+messages (Sous-collection)
+
+senderId: string
+
+text: string
+
+timestamp: serverTimestamp
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+2. Implémentation React (Minimaliste & Fonctionnelle)
+Voici comment structurer le code. Nous utiliserons create-react-app ou Vite.
+
+
+Structure des dossiers suggérée :
+
+/src
+  /components
+    Auth.js
+    ChatRoom.js
+    CallInterface.js
+  /hooks
+    usePeer.js (Gestion de la connexion P2P)
+  firebase.js (Config)
+  App.js
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+A. Configuration (firebase.js)
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+B. Le Composant Principal & Hook PeerJS (App.js)
+C'est ici que nous gérons l'initialisation de PeerJS 
+pour qu'elle soit persistante tant que l'app est ouverte.
+
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+C. Interface d'Appel Vidéo (CallInterface.js)
+La gestion des refs vidéo est cruciale en React.
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+D. Salle de Chat (ChatRoom.js)
+Utilisation de onSnapshot pour le temps réel Firestore.
+
+PeerJS Cloud : PeerJS fournit un serveur de signalisation public gratuit (0.peerjs.com). 
+Il gère la mise en relation initiale (échange des IDs).
+
+Firestore comme Signalisation de secours : Vous utilisez déjà Firestore. Si vous vouliez abandonner PeerJS Cloud,
+vous pourrier écrire les offres WebRTC (SDP) et les candidats ICE directement dans un document Firestore calls/{callId} que les deux clients écoutent. 
+C'est plus robuste mais plus complexe à coder.
+
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+// ... (imports)
+
+function App() {
+  // ... (states)
+
+  // 2. Init PeerJS (Mise à jour avec STUN/TURN)
+  const initPeer = (uid) => {
+    // 👇 C'est ICI que tu colles la configuration
+    const peer = new Peer(uid, {
+      config: {
+        iceServers: [
+          // Serveur STUN de Google (Gratuit, aide à traverser les routeurs simples)
+          { urls: 'stun:stun.l.google.com:19302' },
+          
+          // Serveur STUN secondaire (au cas où)
+          { urls: 'stun:stun1.l.google.com:19302' },
+
+          // NOTE : Pour une vraie production qui passe les pare-feux d'entreprise,
+          // il faudrait ajouter ici un serveur TURN (payant ou auto-hébergé).
+          // Exemple : { urls: 'turn:votre-serveur.com', username: '...', credential: '...' }
+        ]
+      }
+    });
+    // 👆 Fin de la configuration
+
+    peer.on('open', (id) => {
+      console.log('Peer connectée avec ID:', id);
+      db.collection('users').doc(uid).set({
+        peerId: id,
+        isOnline: true,
+        lastSeen: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+
+    peer.on('call', (call) => {
+      setIncomingCall(call);
+    });
+
+    setPeerInstance(peer);
+  };
+
+  // ... (reste du composant)
+}"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+Pourquoi c'est important ?
+Sans cette config : L'appel vidéo marchera parfaitement si les deux appareils sont sur le même WiFi.
+
+Avec STUN (le code ci-dessus) : L'appel marchera si les utilisateurs sont sur des WiFi différents
+(ex: toi chez toi, ton ami chez lui).
+
+Avec TURN (option avancée) : C'est nécessaire seulement si le STUN échoue (souvent le cas en 4G stricte ou derrière des réseaux d'entreprise/université bloqués). 
+Pour l'instant, la config STUN suffit pour tes tests.
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+3. Explication sur la Messagerie ("Simultanée")
+Vous avez l'impression que les messages ne passent que si vous êtes connectés en même temps, mais en réalité Firestore sauvegarde tout.
+
+Pourquoi cette impression ? Le problème est "visuel" et lié à la façon dont on ouvre le chat dans ce prototype.
+
+Utilisateur A cherche "Toto", ouvre le chat, et envoie "Salut".
+
+Firestore enregistre "Salut" dans la collection chats/ID_UNIQUE/messages.
+
+Utilisateur B est sur sa page d'accueil. Il ne voit rien. Pourquoi ?
+
+Parce qu'il n'a pas encore cherché "Utilisateur A".
+
+Le composant ChatRoom est vide tant qu'il n'a pas fait la recherche.
+
+Il n'y a pas de listener actif pour télécharger les messages.
+
+Comment vérifier que ça marche ?
+
+Utilisateur A envoie un message.
+
+Utilisateur B (même s'il était déconnecté) se connecte.
+
+Utilisateur B tape le nom de "Utilisateur A" dans la recherche et valide.
+
+À cet instant précis, le chat s'ouvre et l'historique complet (y compris le message envoyé pendant son absence) va apparaître.
+
+Pour une vraie app de production, il faudrait créer une "Sidebar" (colonne de gauche) qui liste automatiquement toutes 
+les conversations où l'utilisateur participe (chats où participants contient myUid), mais c'est une fonctionnalité complexe à ajouter par la suite.
